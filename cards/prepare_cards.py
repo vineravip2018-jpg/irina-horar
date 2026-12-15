@@ -151,29 +151,37 @@ def gh_api(method, path, token, payload=None):
         return 0, {}
 
 
-def wait_pages_and_verify(urls, uploaded, quiet=False):
+def wait_pages_and_verify(urls, uploaded, target_commit, quiet=False):
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     repo = os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO).strip()
     if uploaded and token:
         st, build = gh_api("POST", f"/repos/{repo}/pages/builds", token, {})
-        build_id = build.get("id") if isinstance(build, dict) else None
-        if st in (200, 201, 202) and build_id:
-            built = False
-            for _ in range(80):
-                st2, b = gh_api("GET", f"/repos/{repo}/pages/builds/{build_id}", token)
-                status = str((b or {}).get("status") or "") if isinstance(b, dict) else ""
-                if status == "built":
-                    built = True
-                    break
-                if status == "errored":
-                    raise RuntimeError("Сборка GitHub Pages завершилась ошибкой")
-                time.sleep(5)
-            if not built:
-                raise RuntimeError("Таймаут ожидания сборки GitHub Pages")
+        build_id = None
+        if isinstance(build, dict):
+            build_id = build.get("id")
+            if not build_id and str(build.get("url") or "").rstrip("/").split("/")[-1].isdigit():
+                build_id = str(build.get("url")).rstrip("/").split("/")[-1]
+        if not build_id:
             if not quiet:
-                print("pages: сборка завершена")
-        elif not quiet:
-            print(f"pages: API сборки вернул HTTP {st}; проверяю URL напрямую")
+                print(f"pages: запрос сборки HTTP {st}; жду завершения сборки по статусу")
+        built = False
+        for _ in range(90):
+            if build_id:
+                st2, b = gh_api("GET", f"/repos/{repo}/pages/builds/{build_id}", token)
+            else:
+                st2, b = gh_api("GET", f"/repos/{repo}/pages/builds/latest", token)
+            status = str((b or {}).get("status") or "") if isinstance(b, dict) else ""
+            commit = str((b or {}).get("commit") or "") if isinstance(b, dict) else ""
+            commit_ok = (not target_commit) or (commit == target_commit)
+            if status == "errored":
+                raise RuntimeError("Сборка GitHub Pages завершилась ошибкой")
+            if status == "built" and commit_ok:
+                built = True
+                break
+            time.sleep(5)
+        if not built:
+            raise RuntimeError("Таймаут ожидания сборки GitHub Pages")
+        print("pages: сборка завершена, проверяю URL")
     unique_urls = sorted(set(urls))
     last_bad = 0
     for _ in range(60):
@@ -301,11 +309,18 @@ def main():
         after_upload = json.load(f)
     urls = [str(r.get("image_url") or "").strip() for r in after_upload if str(r.get("image_url") or "").strip()]
     uploaded = any(str(r.get("image_action") or "") == "uploaded" for r in after_upload)
+    uploaded_commits = []
+    for r in after_upload:
+        if str(r.get("image_action") or "") == "uploaded":
+            c = str(r.get("image_commit") or "").strip()
+            if c and c not in uploaded_commits:
+                uploaded_commits.append(c)
+    target_commit = uploaded_commits[-1] if uploaded_commits else ""
     if quiet:
         acts = {r.get("image_id"): r.get("image_action") for r in after_upload}
         print(f"upload: картинок {len(acts)}, загружено {sum(1 for a in acts.values() if a == 'uploaded')}, уже было {sum(1 for a in acts.values() if a == 'exists')}")
     if not args.skip_url_check:
-        wait_pages_and_verify(urls, uploaded, quiet=quiet)
+        wait_pages_and_verify(urls, uploaded, target_commit, quiet=quiet)
 
     if args.skip_write:
         print("Запись ссылок пропущена (--skip-write).")
