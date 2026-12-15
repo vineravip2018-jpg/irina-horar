@@ -24,7 +24,6 @@ BASE_URL = "https://irina-horar.ru/assets/kanal/"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_REPO = "vineravip2018-jpg/irina-horar"
 CHANNELS = {"vk_irina", "ok_irina"}
-CSV_TEMPLATE = "https://docs.google.com/spreadsheets/d/{doc_id}/export?format=csv&gid=0"
 
 
 def parse_msk(value):
@@ -47,33 +46,48 @@ def normalize_title(value):
     return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
 
 
-def fetch_posts_csv(doc_id):
-    if not doc_id:
-        raise RuntimeError("Не задан POSTS_DOC_ID")
-    url = CSV_TEMPLATE.format(doc_id=urllib.parse.quote(doc_id, safe=""))
-    req = urllib.request.Request(url, headers={"User-Agent": "irina-horar-cards"})
+API_HEADER = "X-Cards-Key"
+
+
+def api_request(operation, payload=None):
+    url = os.environ.get("CARDS_API_URL", "").strip()
+    key = os.environ.get("CARDS_API_KEY", "").strip()
+    if not url or not key:
+        raise RuntimeError("Не заданы CARDS_API_URL/CARDS_API_KEY")
+    body = {"operation": operation}
+    if payload:
+        body.update(payload)
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/json; charset=utf-8", API_HEADER: key},
+    )
     try:
         with urllib.request.urlopen(req, timeout=45) as r:
-            text = r.read().decode("utf-8")
-    except Exception as e:
-        code = getattr(e, "code", "")
-        raise RuntimeError(f"Не удалось прочитать Posts CSV (HTTP {code or 'network'})") from None
-    records = list(csv.reader(io.StringIO(text)))
-    if not records:
-        raise RuntimeError("Posts CSV пуст")
-    header = [h.strip() for h in records[0]]
-    need = ["post_id", "channel", "publish_at", "title", "image_url", "approved", "status"]
-    for col in need:
-        if col not in header:
-            raise RuntimeError(f"В Posts CSV нет колонки {col}")
-    idx = {name: header.index(name) for name in header if name}
+            raw = r.read().decode("utf-8")
+            return r.status, json.loads(raw)
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(raw or "{}")
+        except Exception:
+            return e.code, {}
+    except Exception:
+        raise RuntimeError("Cards API: сетевая ошибка") from None
+
+
+def fetch_posts_api():
+    st, data = api_request("getPosts")
+    if st != 200 or not isinstance(data, dict) or not data.get("ok") or not isinstance(data.get("rows"), list):
+        raise RuntimeError(f"Cards API getPosts: ошибка (HTTP {st})")
+    allowed = {"row_number", "post_id", "channel", "publish_at", "title", "image_url", "approved", "status"}
     out = []
-    for line_no, rec in enumerate(records[1:], start=2):
-        row = {"row_number": line_no}
-        for name in need:
-            col = idx[name]
-            row[name] = rec[col] if col < len(rec) else ""
-        out.append(row)
+    for r in data["rows"]:
+        if not isinstance(r, dict):
+            continue
+        item = {k: ("" if r.get(k) is None else str(r.get(k))) for k in allowed if k != "row_number"}
+        item["row_number"] = int(r.get("row_number"))
+        out.append(item)
     return out
 
 
@@ -82,8 +96,7 @@ def load_posts(args):
         with open(args.posts_json, encoding="utf-8") as f:
             data = json.load(f)
         return data["posts"] if isinstance(data, dict) and "posts" in data else data
-    doc_id = (args.doc_id or os.environ.get("POSTS_DOC_ID", "")).strip()
-    posts = fetch_posts_csv(doc_id)
+    posts = fetch_posts_api()
     print(f"Posts: строк {len(posts)}")
     return posts
 
@@ -211,8 +224,6 @@ def main():
     ap.add_argument("--posts-json", help="Локальный снимок строк Posts (только для изолированного теста)")
     ap.add_argument("--work-dir", required=True, help="Временная папка для batch.json, PNG, JPEG и manifest.json")
     ap.add_argument("--chrome", help="Путь к Chrome/Chromium/Edge")
-    ap.add_argument("--doc-id", default=os.environ.get("POSTS_DOC_ID", ""))
-    ap.add_argument("--write-endpoint", default=os.environ.get("KILO_SHEETS_URL", ""))
     ap.add_argument("--skip-write", action="store_true")
     ap.add_argument("--skip-url-check", action="store_true")
     ap.add_argument("--quiet", action="store_true", help="Не выводить содержимое таблицы и подробности по строкам")
@@ -326,10 +337,6 @@ def main():
         print("Запись ссылок пропущена (--skip-write).")
         return
     write_cmd = [sys.executable, os.path.join(SCRIPT_DIR, "write_links.py"), "--manifest", manifest_path]
-    if args.doc_id:
-        write_cmd += ["--doc-id", args.doc_id]
-    if args.write_endpoint:
-        write_cmd += ["--endpoint", args.write_endpoint]
     if quiet:
         write_cmd.append("--quiet")
     run(write_cmd, quiet=quiet, label="write")
