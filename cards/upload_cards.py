@@ -70,7 +70,7 @@ def upload_one(token, repo, image_id, src_dir, out_dir, force=False):
     st_existing, existing = gh(token, "GET", api_url)
     existing_sha = existing.get("sha", "") if st_existing == 200 and isinstance(existing, dict) else ""
     if st_existing == 200 and not force:
-        return BASE_URL + image_id + ".jpg", "exists", size
+        return BASE_URL + image_id + ".jpg", "exists", size, ""
     with open(jpg_path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
     payload = {"message": f"карточка {image_id}", "content": b64, "branch": "main"}
@@ -79,7 +79,8 @@ def upload_one(token, repo, image_id, src_dir, out_dir, force=False):
     st, res = gh(token, "PUT", api_url, payload)
     if st not in (200, 201):
         raise RuntimeError(f"GitHub PUT не удался для {image_id}: HTTP {st}")
-    return BASE_URL + image_id + ".jpg", "uploaded", size
+    commit = str((res.get("commit") or {}).get("sha") or "") if isinstance(res, dict) else ""
+    return BASE_URL + image_id + ".jpg", "uploaded", size, commit
 
 
 def main():
@@ -108,13 +109,16 @@ def main():
             image_ids.append(image_id)
     urls = {}
     actions = {}
+    commits = {}
     for image_id in image_ids:
-        url, action, _size = upload_one(token, repo, image_id, args.src, args.out, args.force)
+        url, action, _size, commit = upload_one(token, repo, image_id, args.src, args.out, args.force)
         urls[image_id] = url
         actions[image_id] = action
+        commits[image_id] = commit
     for row in rows:
         row["image_url"] = urls[row["image_id"]]
         row["image_action"] = actions[row["image_id"]]
+        row["image_commit"] = commits[row["image_id"]]
     with open(args.manifest, "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, indent=2)
     uploaded = sum(1 for a in actions.values() if a == "uploaded")
