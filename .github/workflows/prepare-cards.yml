@@ -1,0 +1,42 @@
+name: Prepare VK/OK cards
+
+on:
+  schedule:
+    # 08:30 UTC = 11:30 MSK (Europe/Moscow, UTC+3) ежедневно
+    - cron: '30 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: prepare-vk-ok-cards
+  cancel-in-progress: false
+
+jobs:
+  prepare-cards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install image library
+        run: python -m pip install --quiet --disable-pip-version-check opencv-python-headless numpy
+
+      - name: Prepare cards
+        env:
+          CARDS_API_URL: ${{ secrets.CARDS_API_URL }}
+          CARDS_API_KEY: ${{ secrets.CARDS_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CARDS_QUIET: "1"
+        run: python cards/prepare_cards.py --work-dir "$RUNNER_TEMP/cards" --quiet
