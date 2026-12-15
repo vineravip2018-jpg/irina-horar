@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Ирина Владимировна – квадратная карточка</title>
+<style>
+  @font-face{
+    font-family:"Montserrat";font-style:normal;font-weight:700;font-display:block;
+    src:url("fonts/montserrat-700-cyr.woff2") format("woff2");
+    unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+  }
+  @font-face{
+    font-family:"Montserrat";font-style:normal;font-weight:700;font-display:block;
+    src:url("fonts/montserrat-700-lat.woff2") format("woff2");
+    unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2212;
+  }
+  html,body{margin:0;padding:0;width:1080px;height:1080px;overflow:hidden;background:#000}
+  .bg{position:absolute;inset:0;width:1080px;height:1080px;display:block}
+  h1{
+    position:absolute;left:80px;top:238px;width:700px;margin:0;
+    font-family:"Montserrat","Arial Black",sans-serif;font-weight:700;
+    line-height:1.18;letter-spacing:-0.8px;
+    color:#23032d;
+  }
+</style>
+</head>
+<body>
+  <img class="bg" src="assets/plate_square.png" alt="">
+  <svg class="deco" width="1080" height="1080" viewBox="0 0 1080 1080" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none">
+<defs>
+<linearGradient id="lgRing" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#fff2c8"/><stop offset=".35" stop-color="#ffd07a"/><stop offset=".72" stop-color="#e9a534"/><stop offset="1" stop-color="#ffdc95"/>
+</linearGradient>
+<linearGradient id="lgDiv" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#f2a027"/><stop offset=".5" stop-color="#ffe46e"/><stop offset="1" stop-color="#f2a027"/>
+</linearGradient>
+<filter id="fGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+<filter id="fShadow" x="-10%" y="-60%" width="120%" height="240%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#9a5a00" flood-opacity=".30"/></filter>
+</defs>
+<g fill="none">
+<circle cx="709" cy="648" r="236" stroke="#ffb85a" stroke-width="30" opacity=".34" filter="url(#fGlow)"/>
+<circle cx="709" cy="648" r="236" stroke="url(#lgRing)" stroke-width="15"/>
+<circle cx="709" cy="648" r="231" stroke="#fffbe8" stroke-width="2.4" opacity=".6"/>
+</g>
+<g filter="url(#fShadow)"><rect x="78" y="523" width="341" height="29" rx="14.5" fill="url(#lgDiv)"/></g>
+<rect x="88" y="525" width="321" height="2" rx="1" fill="#fffdf4" opacity=".6"/>
+</svg>
+
+  <h1 id="t"></h1>
+<script>
+  const t = document.getElementById('t');
+  const C = window.CARD || {};
+  t.textContent = C.title || '';
+  const ZONE = { left: 80, top: 238, width: 700, height: 258, maxLines: 3 };
+
+  function metrics() {
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    const rects = [...range.getClientRects()].filter(r => r.width > 0.5);
+    return {
+      lines: new Set(rects.map(r => Math.round(r.top))).size,
+      maxW: rects.reduce((m, r) => Math.max(m, r.width), 0)
+    };
+  }
+
+  let chosen = 60;
+  for (let size = 120; size >= 44; size -= 1) {
+    t.style.fontSize = size + 'px';
+    const m = metrics();
+    if (m.lines <= ZONE.maxLines && m.maxW <= ZONE.width && t.offsetHeight <= ZONE.height) { chosen = size; break; }
+  }
+  t.style.fontSize = chosen + 'px';
+  const blockH = t.offsetHeight;
+  t.style.top = Math.round(ZONE.top + (ZONE.height - blockH) / 2) + 'px';
+
+  // портрет в золотом кольце: текст не должен заходить на круг
+  const CIRCLE = { cx: 708.7, cy: 647.6, r: 236.8 };
+  function hitsCircle() {
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    for (const r of range.getClientRects()) {
+      if (r.width < 1) continue;
+      const nx = Math.max(r.left, Math.min(CIRCLE.cx, r.right));
+      const ny = Math.max(r.top, Math.min(CIRCLE.cy, r.bottom));
+      if (Math.hypot(nx - CIRCLE.cx, ny - CIRCLE.cy) < CIRCLE.r + 12) return true;
+    }
+    return false;
+  }
+  while (chosen > 40 && hitsCircle()) {
+    chosen -= 2;
+    t.style.fontSize = chosen + 'px';
+    t.style.top = Math.round(ZONE.top + (ZONE.height - t.offsetHeight) / 2) + 'px';
+  }
+  document.documentElement.dataset.size = String(chosen);
+  document.documentElement.dataset.lines = String(metrics().lines);
+</script>
+</body>
+</html>
